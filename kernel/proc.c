@@ -21,6 +21,8 @@ static void freeproc(struct proc *p);
 
 extern char trampoline[]; // trampoline.S
 
+void kama_kvm_free_pagetable(pagetable_t pagetable);
+
 // initialize the proc table at boot time.
 void
 procinit(void)
@@ -31,15 +33,15 @@ procinit(void)
   for(p = proc; p < &proc[NPROC]; p++) {
       initlock(&p->lock, "proc");
 
-      // Allocate a page for the process's kernel stack.
-      // Map it high in memory, followed by an invalid
-      // guard page.
-      char *pa = kalloc();
-      if(pa == 0)
-        panic("kalloc");
-      uint64 va = KSTACK((int) (p - proc));
-      kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
-      p->kstack = va;
+      // // Allocate a page for the process's kernel stack.
+      // // Map it high in memory, followed by an invalid
+      // // guard page.
+      // char *pa = kalloc();
+      // if(pa == 0)
+      //   panic("kalloc");
+      // uint64 va = KSTACK((int) (p - proc));
+      // kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
+      // p->kstack = va;
   }
   kvminithart();
 }
@@ -121,6 +123,15 @@ found:
     return 0;
   }
 
+  p->kama_pagetable = kama_kvminit_newpgtbl();
+
+  char* pa = kalloc();
+  if(pa==0)
+    panic("kallo");
+  uint64 va =KSTACK((int)0);
+  kvmmap(p->kama_pagetable, va ,(uint64)pa , PGSIZE , PTE_R|PTE_W);
+  p->kstack = va;
+
   // Set up new context to start executing at forkret,
   // which returns to user space.
   memset(&p->context, 0, sizeof(p->context));
@@ -149,6 +160,15 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->state = UNUSED;
+
+  void* kstack_pa = (void*)kvmpa(p->kama_pagetable,p->kstack);
+  kfree(kstack_pa);
+  p->kstack = 0;
+
+  kama_kvm_free_pagetable(p->kama_pagetable);
+
+  p->kama_pagetable = 0;
   p->state = UNUSED;
 }
 
@@ -193,6 +213,22 @@ proc_freepagetable(pagetable_t pagetable, uint64 sz)
   uvmunmap(pagetable, TRAMPOLINE, 1, 0);
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
   uvmfree(pagetable, sz);
+}
+
+void 
+kama_kvm_free_pagetable(pagetable_t pagetable)
+{
+  for(int i = 0 ; i<512 ; i++)
+  {
+    pte_t pte = pagetable[i];
+    uint64 child = PTE2PA(pte);
+    if((pte & PTE_V) && (pte & ( PTE_R | PTE_W | PTE_X)) ==0)
+    {
+      kama_kvm_free_pagetable((pagetable_t)child);
+      pagetable[i]=0;
+    }
+  }
+  kfree((void*)pagetable);
 }
 
 // a user program that calls exec("/init")
@@ -472,9 +508,14 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+
         c->proc = p;
         swtch(&c->context, &p->context);
 
+        w_satp(MAKE_SATP(p->kama_pagetable));
+        sfence_vma();
+
+        kvminithart();
         // Process is done running for now.
         // It should have changed its p->state before coming back.
         c->proc = 0;
