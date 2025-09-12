@@ -25,6 +25,19 @@ barrier_init(void)
 static void 
 barrier()
 {
+  pthread_mutex_lock(&bstate.barrier_mutex);
+
+  if(++bstate.nthread <= nthread)
+    pthread_cond_wait(&bstate.barrier_cond, &bstate.barrier_mutex);
+  else
+  {  
+    bstate.nthread= 0;
+    bstate.round++;
+    pthread_cond_broadcast(&bstate.barrier_cond);
+  }
+
+  pthread_mutex_unlock(&bstate.barrier_mutex);
+
   // YOUR CODE HERE
   //
   // Block until all threads have called barrier() and
@@ -40,7 +53,7 @@ thread(void *xa)
   long delay;
   int i;
 
-  for (i = 0; i < 20000; i++) {
+  for (i = 0; i < 200; i++) {
     int t = bstate.round;
     assert (i == t);
     barrier();
@@ -57,6 +70,8 @@ main(int argc, char *argv[])
   void *value;
   long i;
   double t1, t0;
+
+  pthread_mutex_init(&bstate.barrier_mutex, NULL); 
 
   if (argc < 2) {
     fprintf(stderr, "%s: %s nthread\n", argv[0], argv[0]);

@@ -17,6 +17,10 @@ struct entry *table[NBUCKET];
 int keys[NKEYS];
 int nthread = 1;
 
+pthread_mutex_t lock[NBUCKET]; // declare a lock
+
+
+
 double
 now()
 {
@@ -39,9 +43,10 @@ static
 void put(int key, int value)
 {
   int i = key % NBUCKET;
-
+  pthread_mutex_lock(&lock[i]); 
   // is the key already present?
   struct entry *e = 0;
+  
   for (e = table[i]; e != 0; e = e->next) {
     if (e->key == key)
       break;
@@ -53,19 +58,20 @@ void put(int key, int value)
     // the new is new.
     insert(key, value, &table[i], table[i]);
   }
+  pthread_mutex_unlock(&lock[i]);
 }
 
 static struct entry*
 get(int key)
 {
+  
   int i = key % NBUCKET;
-
-
+  pthread_mutex_lock(&lock[i]); 
   struct entry *e = 0;
   for (e = table[i]; e != 0; e = e->next) {
     if (e->key == key) break;
   }
-
+  pthread_mutex_unlock(&lock[i]);
   return e;
 }
 
@@ -115,9 +121,12 @@ main(int argc, char *argv[])
     keys[i] = random();
   }
 
+  for(int i = 0 ; i < NBUCKET;i++)
+    pthread_mutex_init(&lock[i], NULL);
   //
   // first the puts
   //
+
   t0 = now();
   for(int i = 0; i < nthread; i++) {
     assert(pthread_create(&tha[i], NULL, put_thread, (void *) (long) i) == 0);
@@ -125,6 +134,7 @@ main(int argc, char *argv[])
   for(int i = 0; i < nthread; i++) {
     assert(pthread_join(tha[i], &value) == 0);
   }
+
   t1 = now();
 
   printf("%d puts, %.3f seconds, %.0f puts/second\n",
